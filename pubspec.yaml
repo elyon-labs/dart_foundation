@@ -1,0 +1,22 @@
+name: dart_foundation
+description: Lightweight foundation primitives and extensions for Dart applications and packages.
+version: 1.0.0
+repository: https://github.com/elyon-labs/dart_foundation
+issue_tracker: https://github.com/elyon-labs/dart_foundation/issues
+
+environment:
+  sdk: ^3.8.1
+
+dependencies:
+  oxidized: ^6.2.0
+  equatable: ^2.0.5
+  rxdart: ^0.28.0
+
+dev_dependencies:
+  lints: ^4.0.0
+  test: ^1.24.0
+
+topics:
+  - async
+  - collections
+  - extensions

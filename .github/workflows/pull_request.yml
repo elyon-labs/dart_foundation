@@ -1,0 +1,130 @@
+name: Pull Request
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  analyze-and-test:
+    name: Analyze and Test
+    runs-on: ubuntu-latest
+    
+    strategy:
+      matrix:
+        sdk: [stable, beta]
+      fail-fast: false
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      
+      - name: Print Dart version
+        run: dart --version
+      
+      - name: Install dependencies
+        run: dart pub get
+      
+      - name: Verify formatting
+        run: dart format --output=none --set-exit-if-changed .
+        if: matrix.sdk == 'stable'
+      
+      - name: Analyze code
+        run: dart analyze --fatal-infos
+      
+      - name: Run tests
+        run: dart test --reporter=github
+      
+      - name: Generate and check test coverage
+        run: |
+          # Install coverage tool
+          dart pub global activate coverage
+          
+          # Generate coverage report with lcov output
+          dart pub global run coverage:test_with_coverage
+          
+          # Generate HTML report using system's lcov/genhtml
+          if [ -f coverage/lcov.info ]; then
+            # Install lcov (which includes genhtml) on Ubuntu
+            sudo apt-get update && sudo apt-get install -y lcov
+            
+            # Generate HTML report
+            genhtml coverage/lcov.info \
+              --output-directory coverage/html \
+              --title "Dart Foundation Coverage Report" \
+              --no-function-coverage \
+              --quiet
+            
+            # Calculate total coverage percentage for validation
+            TOTAL_LINES=$(grep -o "LF:[0-9]*" coverage/lcov.info | cut -d: -f2 | awk '{s+=$1} END {print s}')
+            COVERED_LINES=$(grep -o "LH:[0-9]*" coverage/lcov.info | cut -d: -f2 | awk '{s+=$1} END {print s}')
+            
+            if [ "$TOTAL_LINES" -gt 0 ]; then
+              COVERAGE_PCT=$(awk "BEGIN {printf \"%.2f\", ($COVERED_LINES / $TOTAL_LINES) * 100}")
+              echo "Coverage: $COVERAGE_PCT% ($COVERED_LINES/$TOTAL_LINES lines)"
+              
+              # Store coverage result for later check
+              if (( $(echo "$COVERAGE_PCT < 100" | bc -l) )); then
+                echo "❌ Coverage is below 100% requirement"
+                echo "Missing coverage in:"
+                grep -B 2 "LH:0" coverage/lcov.info | grep "SF:" | cut -d: -f2 || true
+                echo "COVERAGE_FAILED=1" >> $GITHUB_ENV
+              else
+                echo "✅ Coverage meets 100% requirement"
+                echo "COVERAGE_FAILED=0" >> $GITHUB_ENV
+              fi
+            else
+              echo "⚠️ No lines found to cover"
+              echo "COVERAGE_FAILED=0" >> $GITHUB_ENV
+            fi
+          else
+            echo "❌ Coverage report not generated"
+            echo "COVERAGE_FAILED=1" >> $GITHUB_ENV
+          fi
+        if: matrix.sdk == 'stable'
+      
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        if: matrix.sdk == 'stable' && always()
+        with:
+          name: coverage-report
+          path: |
+            coverage/lcov.info
+            coverage/html/
+          retention-days: 30
+      
+      - name: Fail if coverage is insufficient
+        if: matrix.sdk == 'stable'
+        run: |
+          if [ "$COVERAGE_FAILED" = "1" ]; then
+            echo "❌ Build failed due to insufficient coverage"
+            echo "Download the coverage-report artifact to view the HTML report"
+            exit 1
+          fi
+
+  validate-pubspec:
+    name: Validate Package
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      
+      - name: Install dependencies
+        run: dart pub get
+      
+      - name: Check for dependency issues
+        run: dart pub deps --no-dev --executables
+      
+      - name: Validate package structure
+        run: dart pub publish --dry-run
+        continue-on-error: true
